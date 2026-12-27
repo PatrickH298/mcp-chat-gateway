@@ -1,0 +1,30 @@
+# Copy to compose.yaml and adjust. README.md, "Setup", has the configuration.
+services:
+  mcp-chat-gateway:
+    # To take updates only through reviewed pull requests (Renovate), pin the
+    # digest too: ghcr.io/patrickh298/mcp-chat-gateway:0.1.0@sha256:...
+    image: ghcr.io/patrickh298/mcp-chat-gateway:0.1
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GATEWAY_CONFIG: /gateway.json
+    volumes:
+      # Uid 65532 must be able to read it.
+      - type: bind
+        source: ./gateway.json
+        target: /gateway.json
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      # No published port: only the app needs to reach it, and has to join this.
+      chat: {}
+      # The model's server and the MCP servers.
+      tools: {}
+
+networks:
+  chat:
+    internal: true
+  tools: {}

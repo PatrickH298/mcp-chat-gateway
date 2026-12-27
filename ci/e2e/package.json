@@ -1,0 +1,11 @@
+{
+  "name": "mcp-chat-gateway-e2e",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.112",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "ai": "7.1.21",
+    "zod": "4.6.7"
+  }
+}
