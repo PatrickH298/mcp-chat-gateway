@@ -21,16 +21,17 @@ import (
 // keeps what it was asked.
 type fakeModel struct {
 	*httptest.Server
-	mu    sync.Mutex
-	turns []string
-	asked []map[string]any
+	mu     sync.Mutex
+	models string
+	turns  []string
+	asked  []map[string]any
 }
 
 func newFakeModel(t *testing.T, turns ...string) *fakeModel {
-	m := &fakeModel{turns: turns}
+	m := &fakeModel{turns: turns, models: `{"data":[{"id":"m"}]}`}
 	m.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
-			fmt.Fprint(w, `{"data":[{"id":"m"}]}`)
+			fmt.Fprint(w, m.models)
 			return
 		}
 		var body map[string]any
@@ -494,6 +495,65 @@ func TestBadRequests(t *testing.T) {
 	}
 }
 
+func TestOnlyTheModelsAllowed(t *testing.T) {
+	model := newFakeModel(t, text("x"))
+	model.models = `{"object":"list","data":[{"id":"secret"},{"id":"m","size":7},{"id":"big"}]}`
+	cfg, err := parseConfig([]byte(`{"upstream":"` + model.URL + `/v1","models":["big","gone","m"],"request":{"extra":{"a":false}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(newGateway(cfg, slog.New(slog.DiscardHandler)).handler())
+	defer server.Close()
+	list := func() (int, string) {
+		resp, err := http.Get(server.URL + "/v1/models")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	if status, body := list(); status != 200 || body != `{"data":[{"id":"big"},{"id":"m","size":7}],"object":"list"}` {
+		t.Errorf("%d %s", status, body)
+	}
+	model.models = `{"data":[]}`
+	if status, body := list(); status != 200 || body != `{"data":[]}` {
+		t.Errorf("none of them: %d %s", status, body)
+	}
+	model.models = `<html>`
+	if status, _ := list(); status != 502 {
+		t.Errorf("not a list: %d", status)
+	}
+	for body, want := range map[string]int{
+		`"model":"m"`:                  200,
+		`"model":"m","extra":"theirs"`: 200,
+		`"model":"secret"`:             403,
+		`"model":"m:suffix=1"`:         403,
+		`"model":"M"`:                  403,
+		`"model":["m"]`:                403,
+		`"model":"m","model":"secret"`: 403,
+		`"stream":false`:               403,
+	} {
+		resp, err := http.Post(server.URL+"/v1/chat/completions", "application/json",
+			strings.NewReader(`{"messages":[{"role":"user","content":"hi"}],"stream":true,`+body+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s: %d, not %d", body, resp.StatusCode, want)
+		}
+	}
+	if model.count() != 2 {
+		t.Fatalf("the model was asked %d times", model.count())
+	}
+	for i := range 2 {
+		if got := fmt.Sprint(model.request(i)["extra"]); got != "map[a:false]" {
+			t.Errorf("extra: %s", got)
+		}
+	}
+}
+
 func TestInstructWithoutSystemMessage(t *testing.T) {
 	got := instruct([]json.RawMessage{json.RawMessage(`{"role":"user","content":"hi"}`)}, "T")
 	if len(got) != 2 || !strings.Contains(string(got[0]), `"system"`) {
@@ -524,6 +584,9 @@ func TestConfig(t *testing.T) {
 		t.Error(err)
 	}
 	for name, bad := range map[string]string{
+		"no models":        `{"upstream":"http://m","models":[]}`,
+		"empty model":      `{"upstream":"http://m","models":[""]}`,
+		"app's field":      `{"upstream":"http://m","request":{"model":"x"}}`,
 		"unknown setting":  `{"upstream":"http://m","extra":1}`,
 		"no upstream":      `{}`,
 		"no tools":         `{"upstream":"http://m","servers":{"a":{"url":"http://a"}}}`,
