@@ -43,12 +43,25 @@ configuration, a JSON file that `GATEWAY_CONFIG` names:
 }
 ```
 
+To let the app's users choose among some of the server's models only, and to set
+a field in every request:
+
+```json
+{
+  "upstream": "https://api.example.com/v1",
+  "models": ["fast-model", "able-model"],
+  "request": {"safety_level": "high"}
+}
+```
+
 In the app, set the address of the model to `http://mcp-chat-gateway:8080/v1`.
 The app's API key, if it has one, goes on to the model's server.
 
 | Setting | Default | |
 |---------|---------|-|
 | `upstream` | none, required | the model's server, up to and with `/v1` |
+| `models` | all | the only models the app may use, by their exact names |
+| `request` | none | fields set in every request, over what the app sends there |
 | `servers` | none | the MCP servers, by a name of letters, digits and dashes |
 | `servers.*.url` | none, required | its address, for MCP's Streamable HTTP |
 | `servers.*.tools` | none, required | the tools the model may use. No others reach it |
@@ -69,6 +82,8 @@ than many, above all with a small model.
 - It answers `POST /v1/chat/completions`, streamed or not, and
   `GET /v1/models`. Settings of a request that it does not know go on to the
   model.
+- With `models`, the list has only those that the server has too, in your order,
+  and a request for any other gets a `403`.
 - After the last round or the budget, the model has to answer with what it has.
 - When the app sets `tool_choice` to anything but `auto`, the gateway adds
   nothing: the app wants a tool of its own, or none.
@@ -131,7 +146,7 @@ docker build -t mcp-chat-gateway:dev . && npm ci --prefix ci/e2e --ignore-script
 ```
 
 ```sh
-node ci/e2e/test.mjs mcp-chat-gateway:dev 0.1.0
+node ci/e2e/test.mjs mcp-chat-gateway:dev 0.2.0
 ```
 
 The last runs the image between Vercel's AI SDK, a common chat library, and a

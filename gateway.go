@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -73,7 +74,43 @@ func (g *gateway) models(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "The model's server did not answer.")
 		return
 	}
-	relay(w, resp)
+	if g.cfg.Models == nil || resp.StatusCode != http.StatusOK {
+		relay(w, resp)
+		return
+	}
+	defer resp.Body.Close()
+	var list map[string]json.RawMessage
+	var found []json.RawMessage
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRequest))
+	if err == nil {
+		err = json.Unmarshal(body, &list)
+	}
+	if err == nil {
+		err = optional(list["data"], &found)
+	}
+	if err != nil {
+		g.log.Error("not a list of models", "error", err)
+		writeError(w, http.StatusBadGateway, "The model's server did not answer with a list of models.")
+		return
+	}
+	// In the order of the configuration, with what the server says of each.
+	allowed := []json.RawMessage{}
+	for _, name := range g.cfg.Models {
+		at := slices.IndexFunc(found, func(raw json.RawMessage) bool {
+			var model struct {
+				ID string `json:"id"`
+			}
+			return json.Unmarshal(raw, &model) == nil && model.ID == name
+		})
+		if at < 0 {
+			g.log.Warn("the model's server does not have this model", "model", name)
+			continue
+		}
+		allowed = append(allowed, found[at])
+	}
+	list["data"] = mustMarshal(allowed)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(mustMarshal(list))
 }
 
 // relay passes an answer on as it is.
@@ -171,6 +208,14 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if g.cfg.Models != nil {
+		var model string
+		if json.Unmarshal(request["model"], &model) != nil || !slices.Contains(g.cfg.Models, model) {
+			writeError(w, http.StatusForbidden, "This model is not among those allowed here: "+strings.Join(g.cfg.Models, ", ")+".")
+			return
+		}
+	}
+
 	// With another tool_choice, the application wants one of its own tools
 	// called, or none.
 	var choice string
@@ -199,6 +244,8 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
 			messages = instruct(messages, g.cfg.Instructions)
 		}
 	}
+
+	maps.Copy(request, g.cfg.Request)
 
 	out := &answerWriter{w: w, stream: stream}
 	started := time.Now()

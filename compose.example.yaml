@@ -2,7 +2,7 @@
 services:
   mcp-chat-gateway:
     # To take updates only through reviewed pull requests (Renovate), pin the
-    # digest too: ghcr.io/patrickh298/mcp-chat-gateway:0.1.0@sha256:...
+    # digest too: ghcr.io/patrickh298/mcp-chat-gateway:0.2.0@sha256:...
     image: ghcr.io/patrickh298/mcp-chat-gateway:0.1
     restart: unless-stopped
     read_only: true

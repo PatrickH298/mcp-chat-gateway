@@ -10,18 +10,23 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 type config struct {
-	Listen       string                  `json:"listen"`
-	Upstream     string                  `json:"upstream"`
-	Instructions string                  `json:"instructions"`
-	MaxRounds    int                     `json:"max_rounds"`
-	ToolSeconds  int                     `json:"tool_seconds"`
-	BudgetSecs   int                     `json:"budget_seconds"`
-	MaxResult    int                     `json:"max_result_chars"`
-	Servers      map[string]serverConfig `json:"servers"`
+	Listen   string `json:"listen"`
+	Upstream string `json:"upstream"`
+	// The only models the app may use. Nil is all that the server has.
+	Models []string `json:"models"`
+	// Set in every request, whatever the app sends there.
+	Request      map[string]json.RawMessage `json:"request"`
+	Instructions string                     `json:"instructions"`
+	MaxRounds    int                        `json:"max_rounds"`
+	ToolSeconds  int                        `json:"tool_seconds"`
+	BudgetSecs   int                        `json:"budget_seconds"`
+	MaxResult    int                        `json:"max_result_chars"`
+	Servers      map[string]serverConfig    `json:"servers"`
 }
 
 type serverConfig struct {
@@ -77,6 +82,15 @@ func parseConfig(data []byte) (config, error) {
 		return cfg, fmt.Errorf("upstream: %w", err)
 	}
 	cfg.Upstream = strings.TrimRight(cfg.Upstream, "/")
+	// An empty list is more likely a mistake than a wish for all models.
+	if cfg.Models != nil && len(cfg.Models) == 0 || slices.Contains(cfg.Models, "") {
+		return cfg, errors.New("models must name the models the app may use")
+	}
+	for _, name := range []string{"model", "messages", "tools", "tool_choice", "parallel_tool_calls", "stream"} {
+		if _, ok := cfg.Request[name]; ok {
+			return cfg, fmt.Errorf("request: %s is the app's and the gateway's to set", name)
+		}
+	}
 	for name, value := range map[string]int{
 		"max_rounds": cfg.MaxRounds, "tool_seconds": cfg.ToolSeconds,
 		"budget_seconds": cfg.BudgetSecs, "max_result_chars": cfg.MaxResult,
